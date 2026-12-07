@@ -3,7 +3,8 @@ import { validateFiles } from './validation.js';
 import type { FileUploadItem, FileUploadQueueOptions, FileUploadQueueEvents, FileUploadQueueState, FileValidationResult, FileUploadTransport } from './types.js';
 
 export interface FileUploadQueue extends ReadableStore<FileUploadQueueState> {
-  configure(options: Partial<Omit<FileUploadQueueOptions,'files'>>): void;
+  /** Update configuration and optionally replace files before scheduling. */
+  configure(options: Partial<FileUploadQueueOptions>): void;
   setFiles(files: readonly File[]): void;
   add(files: readonly File[]): FileValidationResult;
   remove(id: string): void;
@@ -20,8 +21,9 @@ const same=<T>(left:readonly T[],right:readonly T[])=>left.length===right.length
 
 /** Framework-independent file ownership and upload scheduling. No DOM access. */
 export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:FileUploadQueueEvents={}):FileUploadQueue {
-  let options={...initial},disposed=false,pumping=false,sequence=0;
-  let items:readonly FileUploadItem[]=immutable([...new Set(initial.files??[])].map(file=>Object.freeze({id:String(++sequence),file,status:'queued' as const,progress:null})));
+  const {files:initialFiles,...configuration}=initial;
+  let options={...configuration},disposed=false,pumping=false,sequence=0;
+  let items:readonly FileUploadItem[]=immutable([...new Set(initialFiles??[])].map(file=>Object.freeze({id:String(++sequence),file,status:'queued' as const,progress:null})));
   let rejections:FileUploadQueueState['rejections']=immutable([]);
   const waiting=new Set<string>(),active=new Map<string,AbortController>();
   const files=()=>items.map(item=>item.file);
@@ -134,7 +136,13 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
   }
   return {
     getSnapshot:store.getSnapshot,subscribe:store.subscribe,setFiles,add,remove,enqueue,uploadAll,cancel,retry,
-    configure(next){if(disposed)return;options={...options,...next};publish();pump();},
+    configure(next){
+      if(disposed)return;
+      const {files,...configuration}=next;
+      options={...options,...configuration};
+      if(Object.hasOwn(next,'files'))setFiles(files??[]);
+      publish();pump();
+    },
     destroy(){
       if(disposed)return;disposed=true;
       const tokens=[...active.values()];active.clear();waiting.clear();store.destroy();

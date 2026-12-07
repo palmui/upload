@@ -2,6 +2,7 @@ import { createCleanupScope, type CleanupScope, type ReadableStore } from '@palm
 import { createFileUploadQueue } from './queue.js';
 import { fileUploadLabels, fileLabel } from './labels.js';
 import { imageAccept, isImage } from './validation.js';
+import { createFileSizeFormatter } from './format.js';
 import type { FileUploadItem, FileUploadQueueOptions, FileUploadQueueEvents, FileUploadQueueState, FileValidationResult, FileUploadLabels } from './types.js';
 
 export type UploadMode = 'field' | 'dropzone' | 'images';
@@ -42,17 +43,6 @@ const iconPaths = {
 type Icon = keyof typeof iconPaths;
 const text = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
 
-export function createFileSizeFormatter(locale = 'ru'): (bytes: number) => string {
-  let language = locale;
-  try { language = Intl.getCanonicalLocales(locale)[0] ?? 'en'; } catch (error) { if (!(error instanceof RangeError)) throw error; language = 'en'; }
-  const units = ['byte','kilobyte','megabyte','gigabyte'] as const;
-  const formatters = units.map(unit => new Intl.NumberFormat(language,{style:'unit',unit,unitDisplay:'short',maximumFractionDigits:1}));
-  return bytes => {
-    const n = Number.isFinite(bytes) ? Math.max(0,bytes) : 0;
-    const index = n >= 1 ? Math.min(units.length-1,Math.floor(Math.log(n)/Math.log(1024))) : 0;
-    return formatters[index]!.format(n/1024**index);
-  };
-}
 interface RowView {
   readonly node: HTMLLIElement;
   readonly file: File;
@@ -66,7 +56,8 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
   if (!view || !host.isConnected || mounted.has(host)) throw new Error('Upload requires a connected, unbound host');
   if (mode !== 'field' && mode !== 'dropzone' && mode !== 'images') throw new TypeError('Invalid upload mode');
   const scope = createCleanupScope();
-  let options = {...initial}, disposed = false, dragDepth = 0;
+  const { files: initialFiles, ...configuration } = initial;
+  let options = {...configuration}, disposed = false, dragDepth = 0;
   let labels = resolveLabels(), sizeOf = createFileSizeFormatter(options.locale);
   function resolveLabels(): Required<FileUploadLabels> {
     return {...fileUploadLabels,...Object.fromEntries(Object.entries(options.labels??{}).filter(([,v])=>typeof v==='string'))};
@@ -77,7 +68,7 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
       concurrency:options.concurrency,disabled:options.disabled,controlled:options.controlled,
       allow:file=>(mode!=='images'||isImage(file))&&(!options.allow||options.allow(file))};
   }
-  const queue=createFileUploadQueue({...queueOptions(),files:options.files},{
+  const queue=createFileUploadQueue({...queueOptions(),files:initialFiles},{
     onChange:files=>options.onChange?.(files),onReject:rejected=>options.onReject?.(rejected),
     onSuccess:(file,result)=>options.onSuccess?.(file,result),onError:(file,error)=>options.onError?.(file,error),
     onObserverError:error=>options.onObserverError?.(error),
@@ -285,11 +276,11 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     update(next){
       if(disposed)return;
       const previousLocale=options.locale;
-      options={...options,...next};
+      const {files,...configuration}=next;
+      options={...options,...configuration};
       if(Object.hasOwn(next,'labels'))labels=resolveLabels();
       if(previousLocale!==options.locale)sizeOf=createFileSizeFormatter(options.locale);
-      if(Object.hasOwn(next,'files'))queue.setFiles(next.files??[]);
-      queue.configure(queueOptions());render();
+      queue.configure({...queueOptions(),...(Object.hasOwn(next,'files')?{files:files??[]}: {})});render();
     },
     destroy(){if(disposed)return;disposed=true;scope.dispose();},
   };

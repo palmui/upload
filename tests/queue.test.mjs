@@ -53,3 +53,16 @@ test('cancellation during uploading notification never starts the cancelled tran
  q.add([f('a')]);const id=q.getSnapshot().items[0].id;q.subscribe(()=>{if(q.getSnapshot().items[0]?.status==='uploading')q.cancel(id)});
  q.uploadAll();assert.equal(called,0);assert.deepEqual(statuses(q),['cancelled']);q.destroy();
 });
+
+test('configuration and file replacement are atomic before scheduling',()=>{
+ const first=f('first'),second=f('second'),tasks=[];
+ const queue=createFileUploadQueue({files:[first],disabled:true,upload:(file,ctx)=>{tasks.push({file,ctx});return new Promise(()=>{});}});
+ queue.configure({disabled:false,upload:undefined});
+ queue.enqueue([first]);
+ assert.equal(tasks.length,0);
+ queue.configure({files:[second],upload:(file,ctx)=>{tasks.push({file,ctx});return new Promise(()=>{});}});
+ assert.equal(tasks.length,0);
+ assert.deepEqual(queue.getSnapshot().items.map(item=>item.file),[second]);
+ queue.uploadAll();assert.equal(tasks.length,1);assert.equal(tasks[0].file,second);
+ queue.destroy();
+});

@@ -34,7 +34,7 @@ test('dropzone handles actual file drag, disabled state and abort-on-destroy',as
  await transfer.dispose();
 });
 test('image previews own exactly one object URL per file and revoke on removal, error and destroy',async({page})=>{
- const pictures=page.getByRole('group',{name:'Pictures'}),input=pictures.locator('input[type=file]');
+ const pictures=page.locator('#images .palm-ui-file-upload'),input=pictures.locator('input[type=file]');
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP0YAAAAASUVORK5CYII=','base64');
  await input.setInputFiles([{name:'one.png',mimeType:'image/png',buffer:png},{name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('bad')}]);
  await expect(pictures.getByRole('alert')).toContainText('bad.txt');
@@ -46,10 +46,13 @@ test('image previews own exactly one object URL per file and revoke on removal, 
  await expect.poll(()=>page.evaluate(()=>window.api.revoked.length)).toBe(1);
  await input.setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('not an image')});
  await expect.poll(()=>page.evaluate(()=>window.api.revoked.length)).toBe(2);
- await expect(pictures).toHaveCount(0);
+ await expect(pictures).toHaveAttribute('aria-label','New pictures');
  await expect(page.getByRole('group',{name:'New pictures'}).getByRole('img',{name:'invalid.png'})).toBeVisible();
+ await input.setInputFiles({name:'two.png',mimeType:'image/png',buffer:png});
+ await expect.poll(()=>page.evaluate(()=>window.api.created.length)).toBe(3);
  await page.evaluate(()=>window.api.images.destroy());
- expect(await page.evaluate(()=>new Set(window.api.revoked).size)).toBe(2);
+ expect(await page.evaluate(()=>new Set(window.api.revoked).size)).toBe(3);
+ expect(await page.evaluate(()=>window.api.revoked.length)).toBe(3);
 });
 test('controlled selection, duplicate mount guard, text safety and caller DOM preservation',async({page})=>{
  const result=await page.evaluate(()=>{
