@@ -1,0 +1,1 @@
+Preserve strict TypeScript and framework-independent transport, validation, state, cancellation and ownership. Renderers must not implement an independent queue. Never trust MIME/extension checks as server-side validation. Use deterministic asynchronous tests and preserve public behavior. Do not modify the private source workspace.
