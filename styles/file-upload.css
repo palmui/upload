@@ -217,3 +217,6 @@
 }
 
 .palm-ui-file-upload .palm-ui-file-upload__sr-only { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+
+/* Native controls remain mounted during progress updates. Respect their hidden state. */
+.palm-ui-file-upload--native [hidden] { display: none !important; }

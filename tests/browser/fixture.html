@@ -1,0 +1,15 @@
+<!doctype html><html lang="en" data-palm-theme="midnight"><head><meta charset="utf-8"><title>Upload contracts</title></head><body>
+<div id="field" style="width:360px"><span id="keep">Keep</span></div><div id="drop" style="width:360px"></div><div id="images" style="width:360px"></div>
+<script type="module">
+import {mountFileUpload,mountFileDropzone,mountImageUpload} from '../../dist/index.js';
+import '../../styles/index.css';
+const tasks=[],events=[],created=[],revoked=[];
+const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
+URL.createObjectURL=file=>{const url=create(file);created.push(url);return url;};
+URL.revokeObjectURL=url=>{revoked.push(url);revoke(url);};
+const upload=(file,ctx)=>new Promise((resolve,reject)=>tasks.push({file,ctx,resolve,reject}));
+const field=mountFileUpload(document.getElementById('field'),{label:'Documents',accept:'.txt',multiple:true,maxFiles:2,upload,onSuccess:(f,r)=>events.push([f.name,r])});
+const drop=mountFileDropzone(document.getElementById('drop'),{label:'Drop files',upload});
+const images=mountImageUpload(document.getElementById('images'),{label:'Pictures',upload,autoUpload:false});
+window.api={field,drop,images,tasks,events,created,revoked,mountFileUpload,mountImageUpload};document.body.dataset.ready='true';
+</script></body></html>
