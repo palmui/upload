@@ -30,15 +30,43 @@ export interface NativeUploadBinding extends ReadableStore<FileUploadQueueState>
 }
 const mounted = new WeakSet<HTMLElement>();
 let sequence = 0;
+// Outline path geometry from Tabler Icons v3.51.0 (MIT); see THIRD_PARTY_NOTICES.md.
 const iconPaths = {
-  clip: 'M15 7l-6.5 6.5a2 2 0 0 0 3 3L19 9a4 4 0 0 0-6-6l-9 9a6 6 0 0 0 8.5 8.5L21 12',
-  upload: 'M12 16V4m-5 5l5-5 5 5M4 16v4h16v-4',
-  photo: 'M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M15 8h.01',
-  audio: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-4 0h8',
-  plus: 'M12 5v14M5 12h14',
-  remove: 'M6 6l12 12M18 6L6 18',
-  cancel: 'M7 7h10v10H7z',
-  retry: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+  "clip": [
+    "M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"
+  ],
+  "upload": [
+    "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2",
+    "M7 9l5 -5l5 5",
+    "M12 4l0 12"
+  ],
+  "plus": [
+    "M12 5l0 14",
+    "M5 12l14 0"
+  ],
+  "photo": [
+    "M15 8h.01",
+    "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12",
+    "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5",
+    "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"
+  ],
+  "audio": [
+    "M9 5a3 3 0 0 1 3 -3a3 3 0 0 1 3 3v5a3 3 0 0 1 -3 3a3 3 0 0 1 -3 -3l0 -5",
+    "M5 10a7 7 0 0 0 14 0",
+    "M8 21l8 0",
+    "M12 17l0 4"
+  ],
+  "cancel": [
+    "M5 7a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -10"
+  ],
+  "retry": [
+    "M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4",
+    "M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"
+  ],
+  "remove": [
+    "M18 6l-12 12",
+    "M6 6l12 12"
+  ]
 } as const;
 type Icon = keyof typeof iconPaths;
 const text = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
@@ -82,7 +110,11 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width',String(size));svg.setAttribute('height',String(size));
     svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','2');
     svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');
-    const path=doc.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',iconPaths[kind]);svg.append(path);return svg;
+    svg.setAttribute('focusable','false');
+    for(const d of iconPaths[kind]){
+      const path=doc.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',d);svg.append(path);
+    }
+    return svg;
   }
   function action(kind: 'remove'|'cancel'|'retry',extraClass='',secondary=false){
     const button=el('button','palm-ui-button palm-ui-button--icon palm-ui-button--sm palm-ui-button--'+(secondary?'secondary':'ghost')+' palm-ui-file-upload__action'+(extraClass?' '+extraClass:''));
