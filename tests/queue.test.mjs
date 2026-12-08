@@ -66,3 +66,12 @@ test('configuration and file replacement are atomic before scheduling',()=>{
  queue.uploadAll();assert.equal(tasks.length,1);assert.equal(tasks[0].file,second);
  queue.destroy();
 });
+
+test('uncontrolled proposals cannot publish a stale file model after subscriber replacement',()=>{
+ const first=f('first'),replacement=f('replacement'),changes=[];
+ const q=createFileUploadQueue({multiple:true},{onChange:value=>changes.push([...value])});
+ q.subscribe(()=>{if(q.getSnapshot().items.some(item=>item.file===first))q.setFiles([replacement]);});
+ q.add([first]);assert.deepEqual(q.getSnapshot().items.map(item=>item.file),[replacement]);
+ assert.deepEqual(changes,[]);
+ q.destroy();
+});

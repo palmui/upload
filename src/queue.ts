@@ -60,7 +60,11 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
   }
   function propose(next:readonly File[]){
     if(disposed)return;
-    if(!options.controlled)setFiles(next);
+    if(!options.controlled){
+      setFiles(next);
+      // A synchronous subscriber or abort handler may have replaced the model.
+      if(!same(files(),[...new Set(next)]))return;
+    }
     if(!disposed)notify(events.onChange,immutable(next));
   }
   function add(batch:readonly File[]):FileValidationResult{
