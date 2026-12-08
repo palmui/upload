@@ -75,3 +75,27 @@ test('uncontrolled proposals cannot publish a stale file model after subscriber 
  assert.deepEqual(changes,[]);
  q.destroy();
 });
+
+test('retired uploads detach progress and observe late transport rejections',async()=>{
+ const tasks=[],errors=[],changes=[];
+ const q=createFileUploadQueue({files:[f('a'),f('b')],concurrency:1,upload:(file,ctx)=>{
+   const task=deferred();tasks.push({...task,ctx});return task.promise;
+ }},{onError:(...args)=>errors.push(args)});
+ q.subscribe(()=>changes.push(q.getSnapshot()));
+ q.uploadAll();
+ const first=q.getSnapshot().items[0].id;
+ q.cancel(first);
+ assert.equal(tasks.length,2);
+ await turn();
+ const snapshot=q.getSnapshot(),notifications=changes.length;
+ tasks[0].ctx.onProgress(90);
+ tasks[0].reject(new Error('late rejection after cancellation'));
+ await turn();
+ assert.equal(q.getSnapshot(),snapshot);
+ assert.equal(changes.length,notifications);
+ assert.deepEqual(errors,[]);
+ tasks[1].resolve('done');
+ await turn();
+ assert.deepEqual(statuses(q),['cancelled','uploaded']);
+ q.destroy();
+});

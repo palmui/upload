@@ -121,13 +121,27 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
   async function run(item:FileUploadItem,token:AbortController,transport:FileUploadTransport){
     const {id,file}=item;
     const current=()=>!disposed&&active.get(id)===token&&!token.signal.aborted;
+    const cancelled=Symbol('cancelled');
     let result:unknown,failed=false;
+    // A transport may ignore AbortSignal and never settle. Retire our own
+    // awaiting task promptly and detach its progress callback on cancellation.
+    let progress:((percent:number)=>void)|undefined=percent=>{
+      if(!current()||!Number.isFinite(percent))return;
+      patch(id,{progress:Math.min(100,Math.max(0,percent))});publish();
+    };
+    const onProgress=(percent:number)=>progress?.(percent);
+    let release=()=>{};
+    const cancellation=new Promise<typeof cancelled>(resolve=>{
+      const abort=()=>{progress=undefined;resolve(cancelled);};
+      token.signal.addEventListener('abort',abort,{once:true});
+      release=()=>token.signal.removeEventListener('abort',abort);
+      if(token.signal.aborted)abort();
+    });
     try{
-      result=await transport(file,{signal:token.signal,onProgress(percent){
-        if(!current()||!Number.isFinite(percent))return;
-        patch(id,{progress:Math.min(100,Math.max(0,percent))});publish();
-      }});
+      result=await Promise.race([transport(file,{signal:token.signal,onProgress}),cancellation]);
+      if(result===cancelled)return;
     }catch(error){failed=true;result=error;}
+    finally{progress=undefined;release();}
     if(!current())return;
     active.delete(id);
     patch(id,{status:failed?'error':'uploaded',progress:failed?null:100});publish();
