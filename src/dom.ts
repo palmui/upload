@@ -118,7 +118,7 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
   }
   function action(kind: 'remove'|'cancel'|'retry',extraClass='',secondary=false){
     const button=el('button','palm-ui-button palm-ui-button--icon palm-ui-button--sm palm-ui-button--'+(secondary?'secondary':'ghost')+' palm-ui-file-upload__action'+(extraClass?' '+extraClass:''));
-    button.type='button';button.dataset.action=kind;button.dataset.effect='bloom';
+    button.type='button';button.dataset.action=kind;button.dataset.effect='scale-fill';
     const content=el('span','palm-ui-button__content'),glyph=el('span','palm-ui-button__icon');glyph.setAttribute('aria-hidden','true');
     glyph.append(icon(kind));content.append(glyph);button.append(content);return button;
   }
