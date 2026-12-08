@@ -84,3 +84,23 @@ test('native upload affordances share the exact decorative outline geometry',asy
   await expect(add).toHaveAttribute('focusable','false')
   expect(await add.locator('path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')))).toEqual(["M12 5l0 14","M5 12l14 0"])
 })
+
+test('progress only updates the changed row; presentation updates still reach every row',async({page})=>{
+ const result=await page.evaluate(()=>{
+  const {field,tasks}=window.api;
+  field.add([new File(['a'],'one.txt',{type:'text/plain'}),new File(['b'],'two.txt',{type:'text/plain'})]);
+  field.uploadAll();
+  const [first,second]=document.querySelectorAll('#field [data-upload-id]');
+  const observer=new MutationObserver(()=>{});
+  observer.observe(second,{subtree:true,attributes:true,childList:true,characterData:true});
+  tasks[0].ctx.onProgress(42);
+  const untouched=observer.takeRecords().length;
+  const progress=first.querySelector('[role=progressbar]').getAttribute('aria-valuenow');
+  field.update({disabled:true,labels:{progress:'Loading {name}'}});
+  const disabled=[...second.querySelectorAll('button')].every(button=>button.disabled);
+  const label=second.querySelector('[role=progressbar]').getAttribute('aria-label');
+  observer.disconnect();
+  return {untouched,progress,disabled,label};
+ });
+ expect(result).toEqual({untouched:0,progress:'42',disabled:true,label:'Loading two.txt'});
+});

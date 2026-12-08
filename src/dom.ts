@@ -193,7 +193,13 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
       content.append(progress,fileIcon,details,meta,cancel,retry);
       const removeBox=el('div','palm-ui-file-upload__remove');removeBox.append(remove);row.append(content,removeBox);
     }
+    let renderedItem:FileUploadItem|undefined;
+    let rowLabels:typeof labels|undefined,rowSizeOf:typeof sizeOf|undefined;
+    let rowLocked:boolean|undefined,rowHasTransport:boolean|undefined;
     function update(next:FileUploadItem){
+      const locked=Boolean(options.disabled),hasTransport=Boolean(options.upload);
+      if(renderedItem===next&&rowLabels===labels&&rowSizeOf===sizeOf&&rowLocked===locked&&rowHasTransport===hasTransport)return;
+      renderedItem=next;rowLabels=labels;rowSizeOf=sizeOf;rowLocked=locked;rowHasTransport=hasTransport;
       const loading=next.status==='uploading',failed=next.status==='error'||next.status==='cancelled';
       progress.hidden=!loading;progress.setAttribute('aria-label',fileLabel(labels.progress,next.file));
       progress.toggleAttribute('data-indeterminate',loading&&next.progress===null);
