@@ -22,7 +22,7 @@ const same=<T>(left:readonly T[],right:readonly T[])=>left.length===right.length
 /** Framework-independent file ownership and upload scheduling. No DOM access. */
 export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:FileUploadQueueEvents={}):FileUploadQueue {
   const {files:initialFiles,...configuration}=initial;
-  let options={...configuration},disposed=false,pumping=false,sequence=0;
+  let options={...configuration},disposed=false,pumping=false,sequence=0,selectionRevision=0;
   let items:readonly FileUploadItem[]=immutable([...new Set(initialFiles??[])].map(file=>Object.freeze({id:String(++sequence),file,status:'queued' as const,progress:null})));
   let rejections:FileUploadQueueState['rejections']=immutable([]);
   const waiting=new Set<string>(),active=new Map<string,AbortController>();
@@ -46,10 +46,11 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
     waiting.delete(id);
     const token=active.get(id);active.delete(id);return token;
   }
-  function setFiles(next:readonly File[]){
-    if(disposed)return;
+  function adoptFiles(next:readonly File[]):number{
+    if(disposed)return selectionRevision;
     const unique=[...new Set(next)];
-    if(same(files(),unique))return;
+    if(same(files(),unique))return selectionRevision;
+    const ticket=++selectionRevision;
     const previous=new Map(items.map(item=>[item.file,item]));
     const retained=new Set(unique),abort:AbortController[]=[];
     for(const [file,item] of previous){if(!retained.has(file)){const token=detach(item.id);if(token)abort.push(token);}}
@@ -57,32 +58,35 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
     publish();
     for(const token of abort)token.abort();
     pump();
+    return ticket;
   }
-  function propose(next:readonly File[]){
-    if(disposed)return;
-    if(!options.controlled){
-      setFiles(next);
-      // A synchronous subscriber or abort handler may have replaced the model.
-      if(!same(files(),[...new Set(next)]))return;
-    }
-    if(!disposed)notify(events.onChange,immutable(next));
+  function setFiles(next:readonly File[]){adoptFiles(next);}
+  function propose(next:readonly File[]):boolean{
+    if(disposed)return false;
+    const ticket=options.controlled?selectionRevision:adoptFiles(next);
+    // Do not publish or upload a selection superseded during adoption.
+    if(disposed||selectionRevision!==ticket)return false;
+    notify(events.onChange,immutable(next));
+    return !disposed&&selectionRevision===ticket;
   }
   function add(batch:readonly File[]):FileValidationResult{
     if(disposed||options.disabled||!batch.length)return emptyResult;
-    const previous=files();
+    const ticket=++selectionRevision,previous=files();
     const result=validateFiles(batch,previous,options,options.allow);
+    // Validation callbacks and observers can supersede this selection attempt.
+    if(disposed||selectionRevision!==ticket)return result;
     rejections=result.rejected;publish();
-    if(result.rejected.length&&!disposed)notify(events.onReject,result.rejected);
-    if(disposed||options.disabled||!result.accepted.length)return result;
-    // Respect a synchronous controlled replacement made by a rejection observer.
-    if(!same(previous,files()))return result;
+    if(disposed||selectionRevision!==ticket)return result;
+    if(result.rejected.length)notify(events.onReject,result.rejected);
+    if(disposed||selectionRevision!==ticket||options.disabled||!result.accepted.length)return result;
     const controlled=Boolean(options.controlled);
-    propose(options.multiple?[...previous,...result.accepted]:result.accepted);
-    if(!controlled&&options.autoUpload)enqueue(result.accepted);
+    const committed=propose(options.multiple?[...previous,...result.accepted]:result.accepted);
+    if(committed&&!controlled&&options.autoUpload)enqueue(result.accepted);
     return result;
   }
   function remove(id:string){
     if(disposed||options.disabled||!items.some(item=>item.id===id))return;
+    selectionRevision++;
     propose(items.filter(item=>item.id!==id).map(item=>item.file));
   }
   function enqueue(selected?:readonly File[]){
@@ -157,7 +161,10 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
     configure(next){
       if(disposed)return;
       const {files,...configuration}=next;
-      options={...options,...configuration};
+      const merged={...options,...configuration};
+      if((['accept','multiple','maxFiles','maxFileSize','allow','controlled','disabled'] as const)
+        .some(key=>!Object.is(options[key],merged[key])))selectionRevision++;
+      options=merged;
       if(Object.hasOwn(next,'files'))setFiles(files??[]);
       publish();pump();
     },
