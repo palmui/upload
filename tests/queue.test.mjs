@@ -21,11 +21,21 @@ test('queue schedules at most the configured logical concurrency and clamps prog
  assert.equal(q.getSnapshot().activeCount,0);assert.ok(Object.isFrozen(q.getSnapshot().items[0]));q.destroy();
 });
 test('abort, retry and stale completion are isolated even when the transport ignores AbortSignal',async()=>{
- const tasks=[],success=[],file=f('1'),q=createFileUploadQueue({upload:(f,ctx)=>{const d=deferred();tasks.push({...d,ctx});return d.promise}},{onSuccess:(file,result)=>success.push(result)});
- q.add([file]);q.uploadAll();const id=q.getSnapshot().items[0].id;q.cancel(id);assert.equal(tasks[0].ctx.signal.aborted,true);
- q.retry(id);tasks[0].ctx.onProgress(77);tasks[0].resolve('stale');await turn();
- assert.deepEqual(statuses(q),['uploading']);assert.equal(q.getSnapshot().items[0].progress,null);assert.deepEqual(success,[]);
- tasks[1].resolve('fresh');await turn();assert.deepEqual(success,['fresh']);q.destroy();
+ const tasks=[],success=[],errors=[],seen=[],file=f('1'),q=createFileUploadQueue({upload:(f,ctx)=>{const d=deferred();tasks.push({...d,ctx});return d.promise}},{onSuccess:(file,result)=>success.push([file,result]),onError:(...args)=>errors.push(args)});
+ const stop=q.subscribe(()=>seen.push(q.getSnapshot()));
+ try{
+  q.add([file]);q.uploadAll();const id=q.getSnapshot().items[0].id;
+  assert.equal(tasks.length,1);q.cancel(id);assert.equal(tasks[0].ctx.signal.aborted,true);
+  q.retry(id);assert.equal(tasks.length,2);assert.equal(tasks[1].ctx.signal.aborted,false);
+  const retrying=q.getSnapshot(),notifications=seen.length;
+  assert.deepEqual(retrying.items.map(item=>[item.id,item.status,item.progress]),[[id,'uploading',null]]);
+  tasks[0].ctx.onProgress(77);tasks[0].resolve('stale');await turn();
+  assert.equal(q.getSnapshot(),retrying);assert.equal(seen.length,notifications);assert.deepEqual(success,[]);assert.deepEqual(errors,[]);
+  tasks[1].ctx.onProgress(35);assert.equal(q.getSnapshot().items[0].progress,35);
+  tasks[1].resolve('fresh');await turn();
+  assert.deepEqual(success,[[file,'fresh']]);assert.deepEqual(errors,[]);
+  assert.deepEqual(q.getSnapshot().items.map(item=>[item.id,item.status,item.progress]),[[id,'uploaded',100]]);
+ }finally{stop();q.destroy()}
 });
 test('single selection replacement aborts removed uploads, destroy aborts retained uploads',async()=>{
  const tasks=[],q=createFileUploadQueue({autoUpload:true,upload:(file,ctx)=>{tasks.push(ctx);return new Promise(()=>{})}});
@@ -45,13 +55,25 @@ test('disabled pauses queued requests, changing transport/concurrency resumes th
  q.retry(q.getSnapshot().items[0].id);tasks[1].resolve();await turn();assert.equal(tasks.length,3);tasks[2].resolve();await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);q.destroy();
 });
 test('subscriber and event exceptions cannot misclassify successful uploads or stall the queue',async()=>{
- const errors=[],q=createFileUploadQueue({multiple:true,autoUpload:true,concurrency:1,upload:async file=>file.name},{onSuccess(){throw Error('observer')},onObserverError:e=>errors.push(e)});
- q.subscribe(()=>{throw Error('subscriber')});q.add([f('a'),f('b')]);await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);assert.equal(q.getSnapshot().activeCount,0);assert.ok(errors.length>=2);q.destroy();
+ const errors=[],completed=[],failed=[],seen=[],successFailure=new Error('observer'),subscriberFailure=new Error('subscriber'),files=[f('a'),f('b')];
+ const q=createFileUploadQueue({multiple:true,autoUpload:true,concurrency:1,upload:async file=>file.name},{onSuccess(file,result){completed.push([file,result]);throw successFailure},onError:(...args)=>failed.push(args),onObserverError:e=>errors.push(e)});
+ const stopBad=q.subscribe(()=>{throw subscriberFailure}),stopGood=q.subscribe(()=>seen.push(q.getSnapshot()));
+ try{
+  q.add(files);await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);assert.equal(q.getSnapshot().activeCount,0);
+  assert.deepEqual(completed,files.map(file=>[file,file.name]));assert.deepEqual(failed,[]);
+  assert.equal(errors.filter(error=>error===successFailure).length,2);
+  const subscriberErrors=errors.filter(error=>error instanceof AggregateError);
+  assert.ok(subscriberErrors.length>0);for(const error of subscriberErrors)assert.deepEqual(error.errors,[subscriberFailure]);
+  assert.equal(seen.at(-1),q.getSnapshot());assert.ok(seen.some(state=>state.items[1]?.status==='uploading'));
+ }finally{stopBad();stopGood();q.destroy()}
 });
 test('cancellation during uploading notification never starts the cancelled transport',()=>{
- let called=0;const q=createFileUploadQueue({upload:async()=>{called++}});
- q.add([f('a')]);const id=q.getSnapshot().items[0].id;q.subscribe(()=>{if(q.getSnapshot().items[0]?.status==='uploading')q.cancel(id)});
- q.uploadAll();assert.equal(called,0);assert.deepEqual(statuses(q),['cancelled']);q.destroy();
+ let called=0,entered=0;const q=createFileUploadQueue({upload:async()=>{called++}});
+ q.add([f('a')]);const id=q.getSnapshot().items[0].id;
+ const stop=q.subscribe(()=>{if(q.getSnapshot().items[0]?.status==='uploading'){entered++;q.cancel(id)}});
+ q.uploadAll();assert.equal(entered,1);assert.equal(called,0);assert.deepEqual(statuses(q),['cancelled']);
+ assert.equal(q.getSnapshot().activeCount,0);
+ stop();q.retry(id);assert.equal(called,1);assert.deepEqual(statuses(q),['uploading']);q.destroy();
 });
 
 test('configuration and file replacement are atomic before scheduling',()=>{
@@ -98,4 +120,19 @@ test('retired uploads detach progress and observe late transport rejections',asy
  await turn();
  assert.deepEqual(statuses(q),['cancelled','uploaded']);
  q.destroy();
+});
+
+test('validation applies exact byte limits and metadata-based duplicates without mutating inputs',()=>{
+ const original=f('file.txt','text/plain',5,1),same=f('file.txt','text/plain',5,1),newTime=f('file.txt','text/plain',5,2),newSize=f('file.txt','text/plain',4,1),over=f('large.txt','text/plain',6,1)
+ const allowed=f('zero.txt','text/plain',0,1),blocked=f('blocked.txt','text/plain',1,1),wrongMime=f('wrong.bin','application/octet-stream',1,1)
+ const existing=Object.freeze([original]),batch=Object.freeze([same,newTime,newSize,over,allowed,blocked,wrongMime])
+ const result=validateFiles(batch,existing,{multiple:true,accept:'TEXT/PLAIN',maxFileSize:5},file=>file!==blocked)
+ assert.deepEqual(result.accepted,[newTime,newSize,allowed])
+ assert.deepEqual(result.rejected,[{file:same,reason:'duplicate'},{file:over,reason:'size'},{file:blocked,reason:'type'},{file:wrongMime,reason:'type'}])
+ assert.equal(result.accepted[0],newTime);assert.equal(result.rejected[0].file,same)
+ assert.deepEqual(existing,[original]);assert.equal(batch.length,7)
+ assert.deepEqual(validateFiles([allowed,blocked],[],{multiple:true,maxFileSize:0}),{accepted:[allowed],rejected:[{file:blocked,reason:'size'}]})
+ assert.equal(isImage(f('picture.png','text/plain')),false)
+ assert.equal(isImage(f('picture.AVIF','')),true)
+ assert.equal(isImage(f('picture.bin','image/png')),true)
 });
