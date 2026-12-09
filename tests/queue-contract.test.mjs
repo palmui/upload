@@ -143,12 +143,21 @@ test('progress is clamped, identical reports do not publish, completed progress 
 
 test('synchronous transport failure releases capacity and emits the same error before continuing', async () => {
   const files = ['a', 'b'].map(file), failure = new Error('transport failed');
-  const errors = [], success = [], calls = [];
+  const errors = [], success = [], calls = [], timeline = [];
   const q = createFileUploadQueue({ files, concurrency: 1, upload(f) {
-    calls.push(f);
+    calls.push(f); timeline.push(['start', f.name]);
     if (f === files[0]) throw failure;
     return Promise.resolve('ok');
-  } }, { onError: (...args) => errors.push(args), onSuccess: (...args) => success.push(args) });
+  } }, {
+    onError(file,error) {
+      errors.push([file,error]);
+      timeline.push(['error',file.name,...statuses(q),q.getSnapshot().activeCount]);
+    },
+    onSuccess(file,result) {
+      success.push([file,result]);
+      timeline.push(['success',file.name,...statuses(q),q.getSnapshot().activeCount]);
+    },
+  });
   try {
     q.uploadAll();
     await turn();
@@ -156,6 +165,10 @@ test('synchronous transport failure releases capacity and emits the same error b
     assert.deepEqual(statuses(q), ['error', 'uploaded']);
     assert.deepEqual(errors, [[files[0], failure]]);
     assert.deepEqual(success, [[files[1], 'ok']]);
+    assert.deepEqual(timeline,[
+      ['start','a'],['error','a','error','queued',0],
+      ['start','b'],['success','b','error','uploaded',0],
+    ]);
     assert.equal(q.getSnapshot().activeCount, 0);
     assert.equal(q.getSnapshot().waitingCount, 0);
   } finally { q.destroy(); }
