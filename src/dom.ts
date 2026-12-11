@@ -230,10 +230,21 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     const context=root.getRootNode() as Document|ShadowRoot;
     return context.activeElement??null;
   }
+  function canRestoreRowFocus(previous:HTMLElement):boolean {
+    if(activeElement()===previous)return true;
+    let context=root.getRootNode() as Document|ShadowRoot;
+    for(;;){
+      const current=context.activeElement;
+      if(current&&current!==doc.body&&current!==doc.documentElement)return false;
+      if(!('host' in context))return true;
+      context=context.host.getRootNode() as Document|ShadowRoot;
+    }
+  }
   function render(){
     if(disposed)return;
     const state=queue.getSnapshot(),locked=Boolean(options.disabled);
-    const active=activeElement(),previousRow=active?.closest<HTMLElement>('[data-upload-id]'),previousId=previousRow?.dataset.uploadId;
+    const active=activeElement(),previousRow=active?.closest<HTMLElement>('[data-upload-id]');
+    const previousId=previousRow&&list.contains(previousRow)?previousRow.dataset.uploadId:undefined;
     const oldIndex=previousId?ordered.indexOf(previousId):-1;
     const titleText=options.label??(mode==='images'?labels.imagesLabel:labels.label);
     const hintText=options.hint||(typeof options.maxFileSize==='number'&&Number.isFinite(options.maxFileSize)?labels.maxSize.replace('{size}',()=>sizeOf(options.maxFileSize!)):'');
@@ -274,14 +285,15 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     text(uploadText,labels.upload);
     footer.hidden=!options.upload||!state.items.length||(options.autoUpload??mode!=='field');
     upload.disabled=locked;upload.setAttribute('aria-disabled',String(!state.canUpload||locked));
-    // Preserve the focused action through row reorder; restore only when that action disappears.
-    if(oldIndex>=0&&previousId&&active instanceof view!.HTMLElement&&(!active.isConnected||active.hidden||(active as HTMLButtonElement).disabled)){
-      const now=activeElement();
-      if(now===active||now===null||now===doc.body||now===doc.documentElement){
-        const row=rows.get(previousId)??rows.get(ordered[Math.min(oldIndex,ordered.length-1)]??'');
-        const target=row?.node.querySelector<HTMLButtonElement>('.palm-ui-file-upload__action:not([hidden]):not(:disabled)');
-        (target??(!picker.disabled?picker:undefined))?.focus({preventScroll:true});
-      }
+    // Moving a connected row may blur its action. Recover only if no other
+    // control has acquired focus, including in an enclosing shadow tree.
+    if(!disposed&&root.isConnected&&oldIndex>=0&&previousId&&active instanceof view!.HTMLButtonElement){
+      const retained=list.contains(active)&&!active.hidden&&!active.disabled;
+      if(retained&&activeElement()===active)return;
+      if(!canRestoreRowFocus(active))return;
+      const row=rows.get(previousId)??rows.get(ordered[Math.min(oldIndex,ordered.length-1)]??'');
+      const target=retained?active:row?.node.querySelector<HTMLButtonElement>('.palm-ui-file-upload__action:not([hidden]):not(:disabled)');
+      (target??(!picker.disabled?picker:undefined))?.focus({preventScroll:true});
     }
   }
   function pick(){if(!disposed&&!options.disabled&&input.isConnected)input.click();}
