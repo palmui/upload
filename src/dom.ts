@@ -220,7 +220,7 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
       retry.hidden=!options.upload||!failed;
       cancel.hidden=mode!=='field'||!loading;
     }
-    return {node:row,file:item.file,update,destroy(){rowScope.dispose();row.remove();}};
+    return {node:row,file:item.file,update,destroy:rowScope.dispose};
   }
   const rows=new Map<string,RowView>();
   const ordered: string[]=[];
@@ -240,8 +240,15 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
       context=context.host.getRootNode() as Document|ShadowRoot;
     }
   }
+  let renderDepth=0;
   function render(){
     if(disposed)return;
+    renderDepth++;
+    try{renderState();}finally{
+      if(--renderDepth===0&&disposed)list.replaceChildren();
+    }
+  }
+  function renderState(){
     const state=queue.getSnapshot(),locked=Boolean(options.disabled);
     const active=activeElement(),previousRow=active?.closest<HTMLElement>('[data-upload-id]');
     const previousId=previousRow&&list.contains(previousRow)?previousRow.dataset.uploadId:undefined;
@@ -272,16 +279,22 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     attachments.hidden=!state.items.length;
     text(attachmentTitle,labels.attachments);
     list.setAttribute('aria-label',mode==='images'?titleText:labels.attachments);
+    if(disposed)return;
     const currentIds=new Set(state.items.map(item=>item.id));
-    for(const [key,row] of rows)if(!currentIds.has(key)){row.destroy();rows.delete(key);}
+    for(const [key,row] of rows)if(!currentIds.has(key)){
+      rows.delete(key);row.destroy();row.node.remove();
+      if(disposed)return;
+    }
     ordered.splice(0,ordered.length,...state.items.map(item=>item.id));
-    state.items.forEach((item,index)=>{
+    for(const [index,item] of state.items.entries()){
       let row=rows.get(item.id);
       if(!row){row=rowView(item);rows.set(item.id,row);}
       row.update(item);
+      if(disposed)return;
       const before=list.children[index]??null;
       if(before!==row.node)list.insertBefore(row.node,before);
-    });
+      if(disposed)return;
+    }
     text(uploadText,labels.upload);
     footer.hidden=!options.upload||!state.items.length||(options.autoUpload??mode!=='field');
     upload.disabled=locked;upload.setAttribute('aria-disabled',String(!state.canUpload||locked));
@@ -300,7 +313,10 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
   function fileDrag(event:DragEvent){return Boolean(event.dataTransfer?.types.includes('Files')||event.dataTransfer?.files.length);}
   try{
     mounted.add(host);scope.add(()=>mounted.delete(host));scope.add(queue.destroy);
-    host.append(root);scope.add(()=>root.remove());scope.add(()=>{for(const row of rows.values())row.destroy();rows.clear();});
+    host.append(root);scope.add(()=>root.remove());
+    // Dispose row resources, then remove the owned root once. Removing each
+    // row here can interrupt an in-flight DOM removal/reorder in a blur handler.
+    scope.add(()=>{for(const row of rows.values())row.destroy();rows.clear();ordered.length=0;if(!renderDepth)list.replaceChildren();});
     on(scope,picker,'click',pick);
     on(scope,input,'change',()=>{const files=Array.from(input.files??[]);input.value='';queue.add(files);});
     on(scope,upload,'click',()=>{if(queue.getSnapshot().canUpload)queue.uploadAll();});
