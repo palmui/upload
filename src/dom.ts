@@ -90,11 +90,15 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
   function resolveLabels(): Required<FileUploadLabels> {
     return {...fileUploadLabels,...Object.fromEntries(Object.entries(options.labels??{}).filter(([,v])=>typeof v==='string'))};
   }
+  function resolveAllow(allow: FileUploadQueueOptions['allow']): FileUploadQueueOptions['allow'] {
+    return mode==='images'?file=>isImage(file)&&(!allow||allow(file)):allow;
+  }
+  let selectionAllow=resolveAllow(options.allow);
   function queueOptions(): Omit<FileUploadQueueOptions,'files'> {
     return {accept: options.accept || (mode==='images'?imageAccept:undefined),multiple:options.multiple??mode!=='field',
       maxFiles:options.maxFiles,maxFileSize:options.maxFileSize,upload:options.upload,autoUpload:options.autoUpload??mode!=='field',
       concurrency:options.concurrency,disabled:options.disabled,controlled:options.controlled,
-      allow:file=>(mode!=='images'||isImage(file))&&(!options.allow||options.allow(file))};
+      allow:selectionAllow};
   }
   const queue=createFileUploadQueue({...queueOptions(),files:initialFiles},{
     onChange:files=>options.onChange?.(files),onReject:rejected=>options.onReject?.(rejected),
@@ -313,9 +317,10 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     add:queue.add,setFiles:queue.setFiles,enqueue:queue.enqueue,uploadAll:queue.uploadAll,remove:queue.remove,cancel:queue.cancel,retry:queue.retry,
     update(next){
       if(disposed)return;
-      const previousLocale=options.locale;
+      const previousLocale=options.locale,previousAllow=options.allow;
       const {files,...configuration}=next;
       options={...options,...configuration};
+      if(previousAllow!==options.allow)selectionAllow=resolveAllow(options.allow);
       if(Object.hasOwn(next,'labels'))labels=resolveLabels();
       if(previousLocale!==options.locale)sizeOf=createFileSizeFormatter(options.locale);
       queue.configure({...queueOptions(),...(Object.hasOwn(next,'files')?{files:files??[]}: {})});render();
