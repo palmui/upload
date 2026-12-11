@@ -240,12 +240,19 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
       context=context.host.getRootNode() as Document|ShadowRoot;
     }
   }
-  let renderDepth=0;
+  let rendering=false,renderPending=false;
   function render(){
     if(disposed)return;
-    renderDepth++;
-    try{renderState();}finally{
-      if(--renderDepth===0&&disposed)list.replaceChildren();
+    renderPending=true;
+    // Native focus events can synchronously update the binding during a DOM
+    // mutation. Finish that mutation before reconciling the latest state.
+    if(rendering)return;
+    rendering=true;
+    try{
+      while(renderPending&&!disposed){renderPending=false;renderState();}
+    }finally{
+      rendering=false;
+      if(disposed)list.replaceChildren();
     }
   }
   function renderState(){
@@ -316,7 +323,7 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     host.append(root);scope.add(()=>root.remove());
     // Dispose row resources, then remove the owned root once. Removing each
     // row here can interrupt an in-flight DOM removal/reorder in a blur handler.
-    scope.add(()=>{for(const row of rows.values())row.destroy();rows.clear();ordered.length=0;if(!renderDepth)list.replaceChildren();});
+    scope.add(()=>{for(const row of rows.values())row.destroy();rows.clear();ordered.length=0;if(!rendering)list.replaceChildren();});
     on(scope,picker,'click',pick);
     on(scope,input,'change',()=>{const files=Array.from(input.files??[]);input.value='';queue.add(files);});
     on(scope,upload,'click',()=>{if(queue.getSnapshot().canUpload)queue.uploadAll();});
