@@ -1,7 +1,7 @@
 {
   "mutate": ["dist/queue.js", "dist/validation.js", "dist/format.js", "dist/labels.js"],
   "testRunner": "command",
-  "commandRunner": { "command": "node --test --test-concurrency=1 tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs" },
+  "commandRunner": { "command": "node --test --test-concurrency=1 tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs && node --test --test-concurrency=1 tests/lifetime/retention.test.mjs" },
   "coverageAnalysis": "off",
   "concurrency": 3,
   "timeoutMS": 5000,

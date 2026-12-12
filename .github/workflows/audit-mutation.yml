@@ -56,11 +56,12 @@ jobs:
           cp dist/*.js "$work/dist/"
           cp tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs "$work/tests/"
           cp -R tests/support "$work/tests/"
+          cp -R tests/lifetime "$work/tests/"
           cp "tests/mutation/$AUDIT_SCOPE.json" "$work/stryker.config.json"
           cp -R tests/browser "$work/tests/"
           cp -R styles "$work/"
           cp playwright.config.mjs "$work/"
-          cp tests/mutation/verify-dom-activation.mjs "$work/"
+          cp tests/mutation/verify-dom-activation.mjs tests/mutation/verify-lifetime-activation.mjs "$work/"
           cd "$work"
           printf '{"private":true,"type":"module","scripts":{"serve":"vite --host 127.0.0.1 --port 5174 --strictPort"}}\n' > package.json
           npm install --ignore-scripts --save-exact @stryker-mutator/core@10.1.1 "$RUNNER_TEMP/palmui-core-0.1.0.tgz"
@@ -77,9 +78,16 @@ jobs:
           cd "$RUNNER_TEMP/upload-mutation"
           if [ "$AUDIT_SCOPE" = logic ]; then
             node --test --test-concurrency=1 tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs
+            node --test --test-concurrency=1 tests/lifetime/retention.test.mjs
           else
             ./node_modules/.bin/playwright test --browser=chromium --workers=1 --reporter=dot --max-failures=1
           fi
+          sha256sum -c baseline-sha256.txt
+      - name: Calibrate lifetime mutant activation
+        if: matrix.scope == 'logic'
+        run: |
+          cd "$RUNNER_TEMP/upload-mutation"
+          node verify-lifetime-activation.mjs
           sha256sum -c baseline-sha256.txt
       - name: Calibrate browser mutant activation
         if: matrix.scope == 'dom'
@@ -100,6 +108,7 @@ jobs:
           path: |
             ${{ runner.temp }}/upload-mutation/reports/mutation.json
             ${{ runner.temp }}/upload-mutation/reports/dom-activation.json
+            ${{ runner.temp }}/upload-mutation/reports/lifetime-activation.json
             ${{ runner.temp }}/upload-mutation/package-lock.json
             ${{ runner.temp }}/upload-mutation/baseline-sha256.txt
           if-no-files-found: warn
