@@ -7,19 +7,31 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 const statuses=q=>q.getSnapshot().items.map(i=>i.status);
 test('validation accepts MIME wildcards and case-insensitive extensions, enforces limits and duplicate metadata',()=>{
- const original=f('one.txt'), duplicate=f('one.txt'), png=f('a.PNG','',2), oversized=f('b.txt','text/plain',9), invalid=f('a.exe','application/octet-stream');
- const result=validateFiles([duplicate,png,oversized,invalid,f('c.txt')],[original],{multiple:true,accept:'.png,text/*',maxFiles:2,maxFileSize:5});
- assertDeepIdentity(result.accepted,[png]);assert.deepEqual(result.rejected.map(x=>x.reason),['duplicate','size','type','limit']);
+ const original=f('one.txt'), duplicate=f('one.txt'), png=f('a.PNG','',2), oversized=f('b.txt','text/plain',9), invalid=f('a.exe','application/octet-stream'), excess=f('c.txt');
+ const result=validateFiles([duplicate,png,oversized,invalid,excess],[original],{multiple:true,accept:'.png,text/*',maxFiles:2,maxFileSize:5});
+ assertDeepIdentity(result.accepted,[png]);assertDeepIdentity(result.rejected,[{file:duplicate,reason:'duplicate'},{file:oversized,reason:'size'},{file:invalid,reason:'type'},{file:excess,reason:'limit'}]);
  assert.equal(isImage(png),true);assert.equal(fileLimit({multiple:true,maxFiles:-1}),0);assert.equal(fileLimit({multiple:false,maxFiles:0}),1);
  assert.ok(Object.isFrozen(result.accepted));assert.ok(Object.isFrozen(result.rejected[0]));
 });
 test('queue schedules at most the configured logical concurrency and clamps progress',async()=>{
  const tasks=[],files=[f('1'),f('2'),f('3')],q=createFileUploadQueue({multiple:true,concurrency:2,autoUpload:true,upload:(file,ctx)=>{const task=deferred();tasks.push({file,ctx,...task});return task.promise}});
- q.add(files);assert.deepEqual(statuses(q),['uploading','uploading','queued']);assert.equal(q.getSnapshot().waitingCount,1);
- tasks[0].ctx.onProgress(130);tasks[0].ctx.onProgress(NaN);assert.equal(q.getSnapshot().items[0].progress,100);
- tasks[0].resolve('done');await turn();assert.deepEqual(statuses(q),['uploaded','uploading','uploading']);
- tasks[1].resolve();tasks[2].resolve();await turn();assert.deepEqual(statuses(q),['uploaded','uploaded','uploaded']);
- assert.equal(q.getSnapshot().activeCount,0);assert.ok(Object.isFrozen(q.getSnapshot().items[0]));q.destroy();
+ try {
+  q.add(files);
+  assertDeepIdentity(tasks.map(task=>task.file),files.slice(0,2));
+  assert.deepEqual(statuses(q),['uploading','uploading','queued']);
+  assert.equal(q.getSnapshot().activeCount,2);assert.equal(q.getSnapshot().waitingCount,1);
+  tasks[0].ctx.onProgress(130);assert.equal(q.getSnapshot().items[0].progress,100);
+  const capped=q.getSnapshot();tasks[0].ctx.onProgress(NaN);assert.equal(q.getSnapshot(),capped);
+  tasks[0].resolve('done');await turn();
+  assertDeepIdentity(tasks.map(task=>task.file),files);
+  assert.deepEqual(statuses(q),['uploaded','uploading','uploading']);
+  assert.equal(q.getSnapshot().activeCount,2);assert.equal(q.getSnapshot().waitingCount,0);
+  tasks[1].resolve();tasks[2].resolve();await turn();
+  assertDeepIdentity(tasks.map(task=>task.file),files);
+  assert.deepEqual(statuses(q),['uploaded','uploaded','uploaded']);
+  assert.equal(q.getSnapshot().activeCount,0);assert.equal(q.getSnapshot().waitingCount,0);
+  assert.ok(Object.isFrozen(q.getSnapshot().items[0]));
+ }finally{q.destroy()}
 });
 test('abort, retry and stale completion are isolated even when the transport ignores AbortSignal',async()=>{
  const tasks=[],success=[],errors=[],seen=[],file=f('1'),q=createFileUploadQueue({upload:(f,ctx)=>{const d=deferred();tasks.push({...d,ctx});return d.promise}},{onSuccess:(file,result)=>success.push([file,result]),onError:(...args)=>errors.push(args)});
@@ -38,10 +50,21 @@ test('abort, retry and stale completion are isolated even when the transport ign
   assert.deepEqual(q.getSnapshot().items.map(item=>[item.id,item.status,item.progress]),[[id,'uploaded',100]]);
  }finally{stop();q.destroy()}
 });
-test('single selection replacement aborts removed uploads, destroy aborts retained uploads',async()=>{
- const tasks=[],q=createFileUploadQueue({autoUpload:true,upload:(file,ctx)=>{tasks.push(ctx);return new Promise(()=>{})}});
- const a=f('a'),b=f('b');q.add([a]);const first=q.getSnapshot().items[0].id;q.add([b]);assert.notEqual(q.getSnapshot().items[0].id,first);assert.ok(tasks[0].signal.aborted);
- q.destroy();q.destroy();assert.ok(tasks[1].signal.aborted);q.add([a]);assert.equal(tasks.length,2);
+test('single selection replacement aborts removed uploads, destroy aborts retained uploads',()=>{
+ const tasks=[],q=createFileUploadQueue({autoUpload:true,upload:(file,ctx)=>{tasks.push({file,ctx});return new Promise(()=>{})}});
+ const a=f('a'),b=f('b');
+ try {
+  q.add([a]);const first=q.getSnapshot().items[0].id;
+  assertDeepIdentity(tasks.map(task=>task.file),[a]);
+  q.add([b]);const second=q.getSnapshot().items[0];
+  assert.notEqual(second.id,first);assert.equal(second.file,b);assert.equal(second.status,'uploading');
+  assertDeepIdentity(tasks.map(task=>task.file),[a,b]);
+  assert.equal(tasks[0].ctx.signal.aborted,true);assert.equal(tasks[1].ctx.signal.aborted,false);
+  assert.equal(q.getSnapshot().activeCount,1);assert.equal(q.getSnapshot().waitingCount,0);
+  q.destroy();q.destroy();assert.equal(tasks[1].ctx.signal.aborted,true);
+  assert.deepEqual(q.add([a]),{accepted:[],rejected:[]});
+  assertDeepIdentity(tasks.map(task=>task.file),[a,b]);
+ }finally{q.destroy()}
 });
 test('controlled additions are proposals, adoption preserves identity and starts only explicitly enqueued files',()=>{
  const proposals=[],tasks=[],a=f('a'),b=f('b'),q=createFileUploadQueue({multiple:true,controlled:true,autoUpload:true,upload:(f,c)=>{tasks.push(f);return new Promise(()=>{})}},{onChange:next=>proposals.push(next)});
@@ -49,11 +72,22 @@ test('controlled additions are proposals, adoption preserves identity and starts
  q.setFiles([a]);q.enqueue([a,b]);assertDeepIdentity(tasks,[a]);const item=q.getSnapshot().items[0];q.setFiles([a,a]);assert.equal(q.getSnapshot().items[0],item);
  q.remove(item.id);assert.deepEqual(proposals[1],[]);assert.equal(q.getSnapshot().items.length,1);q.setFiles([]);assert.equal(q.getSnapshot().activeCount,0);q.destroy();
 });
-test('disabled pauses queued requests, changing transport/concurrency resumes them and failures can retry',async()=>{
- const tasks=[],q=createFileUploadQueue({files:[f('a'),f('b')],concurrency:1,upload:(file,ctx)=>{const d=deferred();tasks.push(d);return d.promise}});
- q.uploadAll();q.configure({disabled:true});tasks[0].reject(new Error('offline'));await turn();
- assert.deepEqual(statuses(q),['error','queued']);assert.equal(tasks.length,1);q.configure({disabled:false});assert.equal(tasks.length,2);
- q.retry(q.getSnapshot().items[0].id);tasks[1].resolve();await turn();assert.equal(tasks.length,3);tasks[2].resolve();await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);q.destroy();
+test('disabled pauses queued requests, enabling resumes them and failures can retry',async()=>{
+ const tasks=[],files=[f('a'),f('b')],errors=[],failure=new Error('offline');
+ const q=createFileUploadQueue({files,concurrency:1,upload:(file,ctx)=>{const d=deferred();tasks.push({file,ctx,...d});return d.promise}},{onError:(...args)=>errors.push(args)});
+ try {
+  q.uploadAll();q.configure({disabled:true});
+  assertDeepIdentity(tasks.map(task=>task.file),[files[0]]);assert.equal(tasks[0].ctx.signal.aborted,false);
+  tasks[0].reject(failure);await turn();
+  assert.deepEqual(statuses(q),['error','queued']);assertDeepIdentity(errors,[[files[0],failure]]);
+  assert.equal(tasks.length,1);assert.equal(q.getSnapshot().activeCount,0);assert.equal(q.getSnapshot().waitingCount,1);
+  q.configure({disabled:false});assertDeepIdentity(tasks.map(task=>task.file),files);
+  q.retry(q.getSnapshot().items[0].id);assert.equal(tasks.length,2);
+  tasks[1].resolve();await turn();assertDeepIdentity(tasks.map(task=>task.file),[files[0],files[1],files[0]]);
+  tasks[2].resolve();await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);
+  assert.equal(q.getSnapshot().activeCount,0);assert.equal(q.getSnapshot().waitingCount,0);
+  assertDeepIdentity(errors,[[files[0],failure]]);
+ }finally{q.destroy()}
 });
 test('subscriber and event exceptions cannot misclassify successful uploads or stall the queue',async()=>{
  const errors=[],completed=[],failed=[],seen=[],successFailure=new Error('observer'),subscriberFailure=new Error('subscriber'),files=[f('a'),f('b')];
