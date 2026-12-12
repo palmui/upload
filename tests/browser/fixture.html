@@ -11,5 +11,5 @@ const upload=(file,ctx)=>new Promise((resolve,reject)=>tasks.push({file,ctx,reso
 const field=mountFileUpload(document.getElementById('field'),{label:'Documents',accept:'.txt',multiple:true,maxFiles:2,upload,onSuccess:(f,r)=>events.push([f.name,r])});
 const drop=mountFileDropzone(document.getElementById('drop'),{label:'Drop files',upload});
 const images=mountImageUpload(document.getElementById('images'),{label:'Pictures',upload,autoUpload:false});
-window.api={field,drop,images,tasks,events,created,revoked,mountFileUpload,mountImageUpload};document.body.dataset.ready='true';
+window.api={field,drop,images,tasks,events,created,revoked,mountFileUpload,mountFileDropzone,mountImageUpload};document.body.dataset.ready='true';
 </script></body></html>
