@@ -3,7 +3,7 @@ import { writeHeapSnapshot } from 'node:v8';
 import { createFileUploadQueue } from '../../dist/index.js';
 
 const [handle, state, filename, countText] = process.argv.slice(2);
-assert.ok(['progress', 'signal', 'native-signal'].includes(handle));
+assert.ok(['progress', 'signal', 'promise', 'native-signal'].includes(handle));
 assert.ok(['pending', 'cancelled', 'destroyed', 'fulfilled', 'rejected'].includes(state));
 const count = Number(countText);
 assert.ok(Number.isInteger(count) && count > 0);
@@ -23,7 +23,7 @@ async function start(index) {
   const queue = createFileUploadQueue({ files: [file], upload(received, context) {
     assert.equal(received, file);
     ({ signal, onProgress: progress } = context);
-    root.handles.push(handle === 'progress' ? progress : signal);
+    root.handles.push(handle === 'promise' ? promise : handle === 'progress' ? progress : signal);
     return promise;
   } }, {
     onSuccess() { success += marker.payload.length; },

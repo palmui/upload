@@ -65,9 +65,14 @@ function ownershipPaths(snapshot, includeNativeStack = false) {
     if (kind === 'property') return name !== '__proto__';
     if (kind === 'context' || kind === 'element') return true;
     const type = nodeType(source), context = nodeName(source) === 'system / Context';
-    if (kind === 'hidden') return context || type === 'array';
+    // A retained pending transport owns its Promise reactions and suspended
+    // async continuation. Traverse only these specific V8 runtime objects.
+    if (kind === 'hidden') return context || type === 'array' || nodeName(source) === 'system / PromiseReaction';
     if (kind !== 'internal') return false;
     if (name === 'previous') return context && localContext(target);
+    if (nodeName(source) === 'Promise' && name === 'reactions_or_result') return nodeName(target) === 'system / PromiseReaction';
+    if (context && name === 'extension' && nodeName(target) === 'Generator') return true;
+    if (nodeName(source) === 'Generator' && (name === 'context' || name === 'parameters_and_registers')) return true;
     return (type === 'closure' && name === 'context' && localContext(target)) ||
       ['table', 'properties', 'elements'].includes(name) ||
       (type === 'array' && /^\d+$/.test(name));
@@ -102,7 +107,7 @@ function capture(directory, handle, state, count) {
   return { ...ownershipPaths(snapshot), includingNativeStack: ownershipPaths(snapshot, true) };
 }
 
-for (const handle of ['progress', 'signal']) test(`${handle}: retired transfers have no queue resource owning path in V8`, () => {
+for (const handle of ['progress', 'signal', 'promise']) test(`${handle}: retired transfers have no queue resource owning path in V8`, () => {
   const directory = mkdtempSync(join(tmpdir(), 'palm-upload-lifetime-'));
   try {
     const count = 16;
