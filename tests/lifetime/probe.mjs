@@ -3,7 +3,7 @@ import { writeHeapSnapshot } from 'node:v8';
 import { createFileUploadQueue } from '../../dist/index.js';
 
 const [handle, state, filename, countText] = process.argv.slice(2);
-assert.ok(['progress', 'signal'].includes(handle));
+assert.ok(['progress', 'signal', 'native-signal'].includes(handle));
 assert.ok(['pending', 'cancelled', 'destroyed', 'fulfilled', 'rejected'].includes(state));
 const count = Number(countText);
 assert.ok(Number.isInteger(count) && count > 0);
@@ -38,7 +38,10 @@ async function start(index) {
   else if (state === 'fulfilled') resolve('ok');
   else if (state === 'rejected') reject(new Error('expected transport failure'));
   await new Promise(resolve => setImmediate(resolve));
-  if (state === 'cancelled' || state === 'destroyed') assert.equal(signal.aborted, true);
+  if (state === 'cancelled' || state === 'destroyed') {
+    assert.equal(signal.aborted, true);
+    assert.equal(signal.reason.name, 'AbortError');
+  }
   if (state === 'cancelled') assert.equal(queue.getSnapshot().items[0].status, 'cancelled');
   if (state === 'fulfilled') assert.equal(queue.getSnapshot().items[0].status, 'uploaded');
   if (state === 'rejected') assert.equal(queue.getSnapshot().items[0].status, 'error');
@@ -48,7 +51,23 @@ async function start(index) {
     const before = queue.getSnapshot(); progress(90); assert.equal(queue.getSnapshot(), before);
   }
 }
-for (let index = 0; index < count; index++) await start(index);
+// Independent platform control: default abort reasons may retain native V8
+// stack frames even with no library and no registered event listener.
+function startNativeSignal() {
+  const marker = new UploadAuditRetainedResource();
+  const controller = new AbortController();
+  function abort() {
+    assert.equal(marker.payload.length, 1024);
+    controller.abort();
+  }
+  root.handles.push(controller.signal);
+  abort();
+  assert.equal(controller.signal.reason.name, 'AbortError');
+}
+for (let index = 0; index < count; index++) {
+  if (handle === 'native-signal') startNativeSignal();
+  else await start(index);
+}
 assert.equal(root.handles.length, count);
 // Allow completed async work to leave the stack. The assertion is about
 // owning paths from retained public handles, not GC timing or total heap size.

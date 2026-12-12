@@ -11,7 +11,7 @@ const probe = fileURLToPath(new URL('./probe.mjs', import.meta.url));
 // audit. Include lexical parent contexts (V8 may retain a captured local frame
 // even after its callback cell is cleared); exclude module/global contexts,
 // prototypes, metadata and weak edges. Positive controls must prove reachability.
-function ownershipPaths(snapshot) {
+function ownershipPaths(snapshot, includeNativeStack = false) {
   const { nodes, edges, strings } = snapshot;
   const meta = snapshot.snapshot.meta;
   const nf = meta.node_fields.length, ef = meta.edge_fields.length;
@@ -48,7 +48,20 @@ function ownershipPaths(snapshot) {
     }
     return true;
   }
+  // The fixture uses only native default AbortError reasons. Preserve their
+  // actual stack paths as a separate observation; they are not queue-owned
+  // event listeners. Restrict the exception to the reason's unnamed private
+  // stack array, not arbitrary Error properties, signals or callback edges.
+  const nativeReasons = new Set();
+  for (let source = 0; source < nodes.length; source += nf) {
+    if (nodeType(source) !== 'object' || nodeName(source) !== 'AbortSignal') continue;
+    const start = offsets[source / nf];
+    for (let i = start; i < start + nodes[source + ne] * ef; i += ef) {
+      if (edgeType(i) === 'property' && edgeName(i) === '<symbol kReason>' && nodeType(edges[i + to]) === 'object' && nodeName(edges[i + to]) === 'Error') nativeReasons.add(edges[i + to]);
+    }
+  }
   const allowed = (kind, name, source, target) => {
+    if (!includeNativeStack && nativeReasons.has(source) && kind === 'property' && name === '<symbol>' && nodeType(target) === 'array') return false;
     if (kind === 'property') return name !== '__proto__';
     if (kind === 'context' || kind === 'element') return true;
     const type = nodeType(source), context = nodeName(source) === 'system / Context';
@@ -85,13 +98,19 @@ function capture(directory, handle, state, count) {
   const child = spawnSync(process.execPath, ['--expose-gc', probe, handle, state, filename, String(count)], { encoding: 'utf8', timeout: 60000 });
   assert.ifError(child.error);
   assert.equal(child.status, 0, child.stderr);
-  return ownershipPaths(JSON.parse(readFileSync(filename, 'utf8')));
+  const snapshot = JSON.parse(readFileSync(filename, 'utf8'));
+  return { ...ownershipPaths(snapshot), includingNativeStack: ownershipPaths(snapshot, true) };
 }
 
 for (const handle of ['progress', 'signal']) test(`${handle}: retired transfers have no queue resource owning path in V8`, () => {
   const directory = mkdtempSync(join(tmpdir(), 'palm-upload-lifetime-'));
   try {
     const count = 16;
+    if (handle === 'signal') {
+      const native = capture(directory, 'native-signal', 'cancelled', count);
+      console.log(JSON.stringify({ node: process.version, v8: process.versions.v8, nativeAbortControl: native }));
+      assert.equal(native.retained, 0, 'default native abort reason has no application-owned listener path');
+    }
     const pending = capture(directory, handle, 'pending', count);
     assert.equal(pending.retained, count, 'positive ownership control');
     for (const state of ['cancelled', 'destroyed', 'fulfilled', 'rejected']) {
