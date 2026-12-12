@@ -1,4 +1,5 @@
 import {test,expect} from './coverage-fixture.mjs';
+import {assertPickerIcons} from './picker-icon-oracle.mjs';
 test.beforeEach(async({page})=>{await page.goto('/tests/browser/fixture.html');await expect(page.locator('body')).toHaveAttribute('data-ready','true');});
 test('native upload field retains row identity, reports errors, cancels and retries',async({page})=>{
  const field=page.getByRole('group',{name:'Documents'}),picker=field.getByRole('button',{name:'Выбрать файлы'});
@@ -103,20 +104,8 @@ test('controlled selection, duplicate mount guard, text safety and caller DOM pr
 });
 
 test('native upload affordances share the exact decorative outline geometry',async({page})=>{
-  const field=page.locator('#field .palm-ui-file-upload__field')
-  const clip=field.locator('.palm-ui-file-upload__file-icon svg')
-  await expect(clip).toHaveAttribute('aria-hidden','true')
-  await expect(clip.locator('path')).toHaveAttribute('d',"M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5")
-  const upload=field.locator('svg').last()
-  await expect(upload.locator('path')).toHaveCount(3)
-  await expect(upload.locator('path').first()).toHaveAttribute('d',"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2")
-  const drop=page.locator('#drop .palm-ui-file-upload__drop-icon svg')
-  await expect(drop).toHaveAttribute('width','20')
-  expect(await drop.locator('path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')))).toEqual(["M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2","M7 9l5 -5l5 5","M12 4l0 12"])
-  const add=page.locator('#images .palm-ui-image-upload__add svg')
-  await expect(add).toHaveAttribute('focusable','false')
-  expect(await add.locator('path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')))).toEqual(["M12 5l0 14","M5 12l14 0"])
-})
+  await assertPickerIcons(page, expect);
+});
 
 test('progress only updates the changed row; presentation updates still reach every row',async({page})=>{
  const result=await page.evaluate(()=>{
