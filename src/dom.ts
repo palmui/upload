@@ -127,7 +127,7 @@ export function mountUpload(host: HTMLElement, mode: UploadMode, initial: Native
     glyph.append(icon(kind));content.append(glyph);button.append(content);return button;
   }
   let id:string;const tree=host.getRootNode() as Document|ShadowRoot;
-  do{id='palm-ui-native-upload-'+ ++sequence;}while(tree.getElementById?.(id+'-pick')||tree.getElementById?.(id+'-hint')||tree.getElementById?.(id+'-value'));
+  do{id='palm-ui-native-upload-'+ ++sequence;}while(tree.getElementById?.(id+'-pick')||tree.getElementById?.(id+'-hint')||tree.getElementById?.(id+'-value')||tree.getElementById?.(id+'-drop'));
   const root=el('section','palm-ui-file-upload palm-ui-file-upload--native');root.dataset.mode=mode;root.setAttribute('role','group');
   const input=el('input');input.type='file';input.hidden=true;
   const picker=el('button');picker.type='button';picker.dataset.uploadPicker='';picker.id=id+'-pick';
