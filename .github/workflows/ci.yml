@@ -45,6 +45,8 @@ jobs:
       - name: Run unit tests and report compiled module coverage
         if: matrix.node != '20.19.0'
         run: npm run test:coverage
+      - name: V8 transport resource ownership diagnostics
+        run: node --test tests/lifetime/retention.test.mjs
       - name: Validate packed consumer and exports
         run: |
           npm pack --pack-destination "$RUNNER_TEMP"

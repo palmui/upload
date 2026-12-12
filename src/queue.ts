@@ -19,6 +19,13 @@ const immutable=<T>(values:readonly T[]):readonly T[]=>Object.freeze([...values]
 const emptyResult:FileValidationResult=Object.freeze({accepted:immutable<File>([]),rejected:immutable<never>([])});
 const same=<T>(left:readonly T[],right:readonly T[])=>left.length===right.length&&left.every((item,i)=>Object.is(item,right[i]));
 
+// Transport code may keep onProgress after a transfer has retired. Create its
+// closure outside the queue/async task scope so clearing the cell releases
+// the queue context as well as preventing further progress notifications.
+function createProgressRelay(progress:((percent:number)=>void)|undefined){
+  return {onProgress:(percent:number)=>progress?.(percent),detach:()=>{progress=undefined;}};
+}
+
 /** Framework-independent file ownership and upload scheduling. No DOM access. */
 export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:FileUploadQueueEvents={}):FileUploadQueue {
   const {files:initialFiles,...configuration}=initial;
@@ -129,23 +136,22 @@ export function createFileUploadQueue(initial:FileUploadQueueOptions={},events:F
     let result:unknown,failed=false;
     // A transport may ignore AbortSignal and never settle. Retire our own
     // awaiting task promptly and detach its progress callback on cancellation.
-    let progress:((percent:number)=>void)|undefined=percent=>{
+    const progress=createProgressRelay(percent=>{
       if(!current()||!Number.isFinite(percent))return;
       patch(id,{progress:Math.min(100,Math.max(0,percent))});publish();
-    };
-    const onProgress=(percent:number)=>progress?.(percent);
+    });
     let release=()=>{};
     const cancellation=new Promise<typeof cancelled>(resolve=>{
-      const abort=()=>{progress=undefined;resolve(cancelled);};
+      const abort=()=>{progress.detach();resolve(cancelled);};
       token.signal.addEventListener('abort',abort,{once:true});
       release=()=>token.signal.removeEventListener('abort',abort);
       if(token.signal.aborted)abort();
     });
     try{
-      result=await Promise.race([transport(file,{signal:token.signal,onProgress}),cancellation]);
+      result=await Promise.race([transport(file,{signal:token.signal,onProgress:progress.onProgress}),cancellation]);
       if(result===cancelled)return;
     }catch(error){failed=true;result=error;}
-    finally{progress=undefined;release();}
+    finally{progress.detach();release();}
     if(!current())return;
     active.delete(id);
     patch(id,{status:failed?'error':'uploaded',progress:failed?null:100});publish();
