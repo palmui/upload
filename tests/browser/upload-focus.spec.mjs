@@ -1,4 +1,5 @@
 import { test, expect } from './coverage-fixture.mjs';
+import {nativeBlurCount} from './native-blur.mjs';
 test.beforeEach(async ({ page }) => {
     await page.goto('/tests/browser/fixture.html');
     await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
@@ -23,6 +24,7 @@ test("focused row retains same action across external reorder", async ({ page })
     expect(result).toEqual({ "before": true, "retained": true, "order": ["b.txt", "a.txt"], "sameNode": true });
 });
 test("focus moved outside a shadow tree during removal is not stolen", async ({ page }) => {
+    const nativeBlur = await nativeBlurCount(page, 'remove', true);
     const result = await page.evaluate(async () => {
         const { mountFileUpload } = window.api;
         const outer = document.body.appendChild(document.createElement('div')), outside = document.createElement('button');
@@ -39,14 +41,14 @@ test("focus moved outside a shadow tree during removal is not stolen", async ({ 
             let blurred = 0;
             button.addEventListener('blur', () => { blurred++; outside.focus(); }, { once: true });
             binding.remove(binding.getSnapshot().items[0].id);
-            return { before, blurred, outside: document.activeElement === outside, remaining: binding.getSnapshot().items.map(i => i.file.name) };
+            return { before, blurred, outside: document.activeElement === outside, fallback: outer.shadowRoot.activeElement?.getAttribute('aria-label') ?? null, remaining: binding.getSnapshot().items.map(i => i.file.name) };
         }
         finally {
             binding.destroy();
             outside.remove();
         }
     });
-    expect(result).toEqual({ "before": true, "blurred": 1, "outside": true, "remaining": ["b.txt"] });
+    expect(result).toEqual({ before: true, blurred: nativeBlur, outside: nativeBlur === 1, fallback: nativeBlur ? null : "Удалить файл b.txt", remaining: ["b.txt"] });
 });
 test("focused action removed falls back to remaining row then picker", async ({ page }) => {
     const result = await page.evaluate(async () => {
