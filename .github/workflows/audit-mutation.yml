@@ -60,6 +60,7 @@ jobs:
           cp -R tests/browser "$work/tests/"
           cp -R styles "$work/"
           cp playwright.config.mjs "$work/"
+          cp tests/mutation/verify-dom-activation.mjs "$work/"
           cd "$work"
           printf '{"private":true,"type":"module","scripts":{"serve":"vite --host 127.0.0.1 --port 5174 --strictPort"}}\n' > package.json
           npm install --ignore-scripts --save-exact @stryker-mutator/core@10.1.1 "$RUNNER_TEMP/palmui-core-0.1.0.tgz"
@@ -80,6 +81,12 @@ jobs:
             ./node_modules/.bin/playwright test --browser=chromium --workers=1 --reporter=dot --max-failures=1
           fi
           sha256sum -c baseline-sha256.txt
+      - name: Calibrate browser mutant activation
+        if: matrix.scope == 'dom'
+        run: |
+          cd "$RUNNER_TEMP/upload-mutation"
+          node verify-dom-activation.mjs
+          sha256sum -c baseline-sha256.txt
       - name: Run isolated mutation analysis
         run: |
           cd "$RUNNER_TEMP/upload-mutation"
@@ -92,6 +99,7 @@ jobs:
           name: upload-mutation-${{ matrix.scope }}-${{ github.sha }}
           path: |
             ${{ runner.temp }}/upload-mutation/reports/mutation.json
+            ${{ runner.temp }}/upload-mutation/reports/dom-activation.json
             ${{ runner.temp }}/upload-mutation/package-lock.json
             ${{ runner.temp }}/upload-mutation/baseline-sha256.txt
           if-no-files-found: warn

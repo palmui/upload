@@ -1,8 +1,19 @@
 import { test as base, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 
+// The command runner supplies the mutant id to Node, not the browser realm.
+// Install it before any application module is evaluated, including static mutants.
+function activateMutation(id) {
+  (globalThis.__stryker__ ??= {}).activeMutant = id;
+}
+
 export { expect };
 export const test = base.extend({
+  mutationActivation: [async ({ page }, use) => {
+    const id = process.env.__STRYKER_ACTIVE_MUTANT__;
+    if (id !== undefined) await page.addInitScript(activateMutation, id);
+    await use();
+  }, { auto: true }],
   coverageCapture: [async ({ page, browserName }, use, info) => {
     if (process.env.PALMUI_BROWSER_COVERAGE !== '1') {
       await use();
