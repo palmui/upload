@@ -1,0 +1,98 @@
+name: Audit mutation
+on:
+  push:
+    branches: [test-audit]
+    paths:
+      - '.github/workflows/audit-mutation.yml'
+      - 'tests/mutation/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'tsconfig.json'
+      - 'playwright.config.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CORE_SHA: 043c9edbf1542377184c4e9ef47a11118b8ffa53
+jobs:
+  mutation:
+    name: Mutation (${{ matrix.scope }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [logic, dom]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: palmui/core
+          ref: ${{ env.CORE_SHA }}
+          path: .dependencies/core
+          persist-credentials: false
+      - name: Build exact audited source once
+        run: |
+          test "$(git -C .dependencies/core rev-parse HEAD)" = "$CORE_SHA"
+          (cd .dependencies/core && npm install --ignore-scripts && npm pack --pack-destination "$RUNNER_TEMP")
+          sha256sum "$RUNNER_TEMP/palmui-core-0.1.0.tgz"
+          npm install --ignore-scripts --no-save "$RUNNER_TEMP/palmui-core-0.1.0.tgz"
+          node --version
+          npm --version
+          npx --no-install tsc --version
+          npm run build
+      - name: Prepare isolated mutation project
+        env:
+          AUDIT_SCOPE: ${{ matrix.scope }}
+        run: |
+          work="$RUNNER_TEMP/upload-mutation"
+          mkdir -p "$work/dist" "$work/tests"
+          cp dist/*.js "$work/dist/"
+          cp tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs "$work/tests/"
+          cp -R tests/support "$work/tests/"
+          cp "tests/mutation/$AUDIT_SCOPE.json" "$work/stryker.config.json"
+          cp -R tests/browser "$work/tests/"
+          cp -R styles "$work/"
+          cp playwright.config.mjs "$work/"
+          cd "$work"
+          printf '{"private":true,"type":"module","scripts":{"serve":"vite --host 127.0.0.1 --port 5174 --strictPort"}}\n' > package.json
+          npm install --ignore-scripts --save-exact @stryker-mutator/core@10.1.1 "$RUNNER_TEMP/palmui-core-0.1.0.tgz"
+          if [ "$AUDIT_SCOPE" = dom ]; then
+            npm install --ignore-scripts --save-exact @playwright/test@1.65.0 vite@8.3.6
+            npx --no-install playwright install --with-deps chromium
+          fi
+          ./node_modules/.bin/stryker --version
+          sha256sum dist/*.js | tee baseline-sha256.txt
+      - name: Check unmutated test runner
+        env:
+          AUDIT_SCOPE: ${{ matrix.scope }}
+        run: |
+          cd "$RUNNER_TEMP/upload-mutation"
+          if [ "$AUDIT_SCOPE" = logic ]; then
+            node --test --test-concurrency=1 tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs
+          else
+            ./node_modules/.bin/playwright test --browser=chromium --workers=1 --reporter=dot --max-failures=1
+          fi
+          sha256sum -c baseline-sha256.txt
+      - name: Run isolated mutation analysis
+        run: |
+          cd "$RUNNER_TEMP/upload-mutation"
+          ./node_modules/.bin/stryker run stryker.config.json
+          sha256sum -c baseline-sha256.txt
+      - name: Archive raw mutation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: upload-mutation-${{ matrix.scope }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/upload-mutation/reports/mutation.json
+            ${{ runner.temp }}/upload-mutation/package-lock.json
+            ${{ runner.temp }}/upload-mutation/baseline-sha256.txt
+          if-no-files-found: warn
+          retention-days: 7

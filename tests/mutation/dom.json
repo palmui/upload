@@ -1,0 +1,11 @@
+{
+  "mutate": ["dist/dom.js"],
+  "testRunner": "command",
+  "commandRunner": { "command": "./node_modules/.bin/playwright test --browser=chromium --workers=1 --reporter=dot --max-failures=1" },
+  "coverageAnalysis": "off",
+  "concurrency": 1,
+  "timeoutMS": 10000,
+  "timeoutFactor": 4,
+  "reporters": ["clear-text", "progress", "json"],
+  "jsonReporter": { "fileName": "reports/mutation.json" }
+}

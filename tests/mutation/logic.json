@@ -1,0 +1,11 @@
+{
+  "mutate": ["dist/queue.js", "dist/validation.js", "dist/format.js", "dist/labels.js"],
+  "testRunner": "command",
+  "commandRunner": { "command": "node --test --test-concurrency=1 tests/queue*.test.mjs tests/dom.test.mjs tests/identity.test.mjs" },
+  "coverageAnalysis": "off",
+  "concurrency": 3,
+  "timeoutMS": 5000,
+  "timeoutFactor": 3,
+  "reporters": ["clear-text", "progress", "json"],
+  "jsonReporter": { "fileName": "reports/mutation.json" }
+}
