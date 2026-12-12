@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertDeepIdentity} from './support/identity.mjs';
 import {createFileUploadQueue,validateFiles,fileLimit,isImage} from '../dist/index.js';
 const f=(name,type='text/plain',size=1,lastModified=1)=>new File(['x'.repeat(size)],name,{type,lastModified});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
@@ -8,7 +9,7 @@ const statuses=q=>q.getSnapshot().items.map(i=>i.status);
 test('validation accepts MIME wildcards and case-insensitive extensions, enforces limits and duplicate metadata',()=>{
  const original=f('one.txt'), duplicate=f('one.txt'), png=f('a.PNG','',2), oversized=f('b.txt','text/plain',9), invalid=f('a.exe','application/octet-stream');
  const result=validateFiles([duplicate,png,oversized,invalid,f('c.txt')],[original],{multiple:true,accept:'.png,text/*',maxFiles:2,maxFileSize:5});
- assert.deepEqual(result.accepted,[png]);assert.deepEqual(result.rejected.map(x=>x.reason),['duplicate','size','type','limit']);
+ assertDeepIdentity(result.accepted,[png]);assert.deepEqual(result.rejected.map(x=>x.reason),['duplicate','size','type','limit']);
  assert.equal(isImage(png),true);assert.equal(fileLimit({multiple:true,maxFiles:-1}),0);assert.equal(fileLimit({multiple:false,maxFiles:0}),1);
  assert.ok(Object.isFrozen(result.accepted));assert.ok(Object.isFrozen(result.rejected[0]));
 });
@@ -33,7 +34,7 @@ test('abort, retry and stale completion are isolated even when the transport ign
   assert.equal(q.getSnapshot(),retrying);assert.equal(seen.length,notifications);assert.deepEqual(success,[]);assert.deepEqual(errors,[]);
   tasks[1].ctx.onProgress(35);assert.equal(q.getSnapshot().items[0].progress,35);
   tasks[1].resolve('fresh');await turn();
-  assert.deepEqual(success,[[file,'fresh']]);assert.deepEqual(errors,[]);
+  assertDeepIdentity(success,[[file,'fresh']]);assert.deepEqual(errors,[]);
   assert.deepEqual(q.getSnapshot().items.map(item=>[item.id,item.status,item.progress]),[[id,'uploaded',100]]);
  }finally{stop();q.destroy()}
 });
@@ -44,8 +45,8 @@ test('single selection replacement aborts removed uploads, destroy aborts retain
 });
 test('controlled additions are proposals, adoption preserves identity and starts only explicitly enqueued files',()=>{
  const proposals=[],tasks=[],a=f('a'),b=f('b'),q=createFileUploadQueue({multiple:true,controlled:true,autoUpload:true,upload:(f,c)=>{tasks.push(f);return new Promise(()=>{})}},{onChange:next=>proposals.push(next)});
- q.add([a,b]);assert.equal(q.getSnapshot().items.length,0);assert.deepEqual(proposals[0],[a,b]);
- q.setFiles([a]);q.enqueue([a,b]);assert.deepEqual(tasks,[a]);const item=q.getSnapshot().items[0];q.setFiles([a,a]);assert.equal(q.getSnapshot().items[0],item);
+ q.add([a,b]);assert.equal(q.getSnapshot().items.length,0);assertDeepIdentity(proposals[0],[a,b]);
+ q.setFiles([a]);q.enqueue([a,b]);assertDeepIdentity(tasks,[a]);const item=q.getSnapshot().items[0];q.setFiles([a,a]);assert.equal(q.getSnapshot().items[0],item);
  q.remove(item.id);assert.deepEqual(proposals[1],[]);assert.equal(q.getSnapshot().items.length,1);q.setFiles([]);assert.equal(q.getSnapshot().activeCount,0);q.destroy();
 });
 test('disabled pauses queued requests, changing transport/concurrency resumes them and failures can retry',async()=>{
@@ -60,10 +61,10 @@ test('subscriber and event exceptions cannot misclassify successful uploads or s
  const stopBad=q.subscribe(()=>{throw subscriberFailure}),stopGood=q.subscribe(()=>seen.push(q.getSnapshot()));
  try{
   q.add(files);await turn();assert.deepEqual(statuses(q),['uploaded','uploaded']);assert.equal(q.getSnapshot().activeCount,0);
-  assert.deepEqual(completed,files.map(file=>[file,file.name]));assert.deepEqual(failed,[]);
+  assertDeepIdentity(completed,files.map(file=>[file,file.name]));assert.deepEqual(failed,[]);
   assert.equal(errors.filter(error=>error===successFailure).length,2);
   const subscriberErrors=errors.filter(error=>error instanceof AggregateError);
-  assert.ok(subscriberErrors.length>0);for(const error of subscriberErrors)assert.deepEqual(error.errors,[subscriberFailure]);
+  assert.ok(subscriberErrors.length>0);for(const error of subscriberErrors)assertDeepIdentity(error.errors,[subscriberFailure]);
   assert.equal(seen.at(-1),q.getSnapshot());assert.ok(seen.some(state=>state.items[1]?.status==='uploading'));
  }finally{stopBad();stopGood();q.destroy()}
 });
@@ -84,7 +85,7 @@ test('configuration and file replacement are atomic before scheduling',()=>{
  assert.equal(tasks.length,0);
  queue.configure({files:[second],upload:(file,ctx)=>{tasks.push({file,ctx});return new Promise(()=>{});}});
  assert.equal(tasks.length,0);
- assert.deepEqual(queue.getSnapshot().items.map(item=>item.file),[second]);
+ assertDeepIdentity(queue.getSnapshot().items.map(item=>item.file),[second]);
  queue.uploadAll();assert.equal(tasks.length,1);assert.equal(tasks[0].file,second);
  queue.destroy();
 });
@@ -93,7 +94,7 @@ test('uncontrolled proposals cannot publish a stale file model after subscriber 
  const first=f('first'),replacement=f('replacement'),changes=[];
  const q=createFileUploadQueue({multiple:true},{onChange:value=>changes.push([...value])});
  q.subscribe(()=>{if(q.getSnapshot().items.some(item=>item.file===first))q.setFiles([replacement]);});
- q.add([first]);assert.deepEqual(q.getSnapshot().items.map(item=>item.file),[replacement]);
+ q.add([first]);assertDeepIdentity(q.getSnapshot().items.map(item=>item.file),[replacement]);
  assert.deepEqual(changes,[]);
  q.destroy();
 });
@@ -127,11 +128,11 @@ test('validation applies exact byte limits and metadata-based duplicates without
  const allowed=f('zero.txt','text/plain',0,1),blocked=f('blocked.txt','text/plain',1,1),wrongMime=f('wrong.bin','application/octet-stream',1,1)
  const existing=Object.freeze([original]),batch=Object.freeze([same,newTime,newSize,over,allowed,blocked,wrongMime])
  const result=validateFiles(batch,existing,{multiple:true,accept:'TEXT/PLAIN',maxFileSize:5},file=>file!==blocked)
- assert.deepEqual(result.accepted,[newTime,newSize,allowed])
- assert.deepEqual(result.rejected,[{file:same,reason:'duplicate'},{file:over,reason:'size'},{file:blocked,reason:'type'},{file:wrongMime,reason:'type'}])
+ assertDeepIdentity(result.accepted,[newTime,newSize,allowed])
+ assertDeepIdentity(result.rejected,[{file:same,reason:'duplicate'},{file:over,reason:'size'},{file:blocked,reason:'type'},{file:wrongMime,reason:'type'}])
  assert.equal(result.accepted[0],newTime);assert.equal(result.rejected[0].file,same)
- assert.deepEqual(existing,[original]);assert.equal(batch.length,7)
- assert.deepEqual(validateFiles([allowed,blocked],[],{multiple:true,maxFileSize:0}),{accepted:[allowed],rejected:[{file:blocked,reason:'size'}]})
+ assertDeepIdentity(existing,[original]);assert.equal(batch.length,7)
+ assertDeepIdentity(validateFiles([allowed,blocked],[],{multiple:true,maxFileSize:0}),{accepted:[allowed],rejected:[{file:blocked,reason:'size'}]})
  assert.equal(isImage(f('picture.png','text/plain')),false)
  assert.equal(isImage(f('picture.AVIF','')),true)
  assert.equal(isImage(f('picture.bin','image/png')),true)

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertDeepIdentity} from './support/identity.mjs';
 import {createFileUploadQueue, validateFiles, fileLimit, fileLabel, createFileSizeFormatter} from '../dist/index.js';
 
 const file = (name, type = 'text/plain', lastModified = 1) => new File(['x'], name, {type, lastModified});
@@ -17,16 +18,16 @@ test('changing transport and increasing concurrency schedules waiting files with
   const queue = createFileUploadQueue({files, concurrency: 1, upload: old.upload}, {onSuccess: (file, result) => events.push([file.name, result])});
   try {
     queue.uploadAll();
-    assert.deepEqual(old.calls.map(call => call.file), [files[0]]);
+    assertDeepIdentity(old.calls.map(call => call.file), [files[0]]);
     queue.configure({upload: next.upload, concurrency: 2});
-    assert.deepEqual(next.calls.map(call => call.file), [files[1]]);
+    assertDeepIdentity(next.calls.map(call => call.file), [files[1]]);
     assert.equal(old.calls[0].context.signal.aborted, false);
     assert.deepEqual(statuses(queue), ['uploading', 'uploading', 'queued']);
     assert.equal(queue.getSnapshot().activeCount, 2);
     assert.equal(queue.getSnapshot().waitingCount, 1);
     old.calls[0].resolve('old result');
     await turn();
-    assert.deepEqual(next.calls.map(call => call.file), files.slice(1));
+    assertDeepIdentity(next.calls.map(call => call.file), files.slice(1));
     next.calls[0].resolve('new b'); await turn();
     next.calls[1].resolve('new c'); await turn();
     assert.deepEqual(events, [['a', 'old result'], ['b', 'new b'], ['c', 'new c']]);
@@ -46,7 +47,7 @@ test('explicitly enqueued files wait for an available transport', async () => {
     assert.equal(queue.getSnapshot().waitingCount, 1);
     assert.equal(queue.getSnapshot().canUpload, false);
     queue.configure({upload: t.upload});
-    assert.deepEqual(t.calls.map(call => call.file), [b]);
+    assertDeepIdentity(t.calls.map(call => call.file), [b]);
     assert.equal(queue.getSnapshot().canUpload, true);
     t.calls[0].resolve('done'); await turn();
     assert.deepEqual(statuses(queue), ['queued', 'uploaded']);
@@ -63,8 +64,8 @@ test('initial and externally adopted files are not automatically uploaded', () =
     assert.deepEqual(t.calls, []);
     assert.deepEqual(changes, []);
     queue.add([c]);
-    assert.deepEqual(t.calls.map(call => call.file), [c]);
-    assert.deepEqual(changes, [[b, c]]);
+    assertDeepIdentity(t.calls.map(call => call.file), [c]);
+    assertDeepIdentity(changes, [[b, c]]);
     assert.deepEqual(statuses(queue), ['queued', 'uploading']);
     queue.configure({files: []});
     assert.equal(t.calls[0].context.signal.aborted, true);
@@ -83,8 +84,8 @@ test('a removed uploading item never reaches the transport if removal occurs in 
   });
   try {
     queue.uploadAll();
-    assert.deepEqual(t.calls.map(call => call.file), [b]);
-    assert.deepEqual(queue.getSnapshot().items.map(item => item.file), [b]);
+    assertDeepIdentity(t.calls.map(call => call.file), [b]);
+    assertDeepIdentity(queue.getSnapshot().items.map(item => item.file), [b]);
     assert.deepEqual(statuses(queue), ['uploading']);
     assert.equal(queue.getSnapshot().activeCount, 1);
     assert.equal(queue.getSnapshot().waitingCount, 0);
@@ -101,11 +102,11 @@ test('throwing selection observers and error observer cannot prevent accepted up
   });
   try {
     const result = queue.add([bad, a]);
-    assert.deepEqual(result, {accepted: [a], rejected: [{file: bad, reason: 'type'}]});
-    assert.deepEqual(errors, [rejectionError, changeError]);
-    assert.deepEqual(t.calls.map(call => call.file), [a]);
+    assertDeepIdentity(result, {accepted: [a], rejected: [{file: bad, reason: 'type'}]});
+    assertDeepIdentity(errors, [rejectionError, changeError]);
+    assertDeepIdentity(t.calls.map(call => call.file), [a]);
     t.calls[0].resolve('ok'); await turn();
-    assert.deepEqual(successes, [[a, 'ok']]);
+    assertDeepIdentity(successes, [[a, 'ok']]);
     assert.deepEqual(statuses(queue), ['uploaded']);
   } finally { queue.destroy(); }
 });
@@ -125,7 +126,7 @@ test('published snapshots and rejection entries are immutable and old snapshots 
     t.calls[0].context.onProgress(42);
     assert.equal(first.items[0].status, 'queued');
     assert.equal(first.items[0].progress, null);
-    assert.deepEqual(first.rejections, [{file: bad, reason: 'type'}]);
+    assertDeepIdentity(first.rejections, [{file: bad, reason: 'type'}]);
     assert.equal(queue.getSnapshot().items[0].progress, 42);
   } finally { queue.destroy(); }
 });
@@ -145,8 +146,8 @@ test('multiple file limits leave unrestricted selection unbounded and finite zer
   const a = file('a'), b = file('b');
   assert.equal(fileLimit({multiple: true}), Infinity);
   assert.equal(fileLimit({multiple: true, maxFiles: 0}), 0);
-  assert.deepEqual(validateFiles([a, b], [], {multiple: true, maxFiles: 0}), {accepted: [], rejected: [{file: a, reason: 'limit'}, {file: b, reason: 'limit'}]});
-  assert.deepEqual(validateFiles([a, b], [], {multiple: true}), {accepted: [a, b], rejected: []});
+  assertDeepIdentity(validateFiles([a, b], [], {multiple: true, maxFiles: 0}), {accepted: [], rejected: [{file: a, reason: 'limit'}, {file: b, reason: 'limit'}]});
+  assertDeepIdentity(validateFiles([a, b], [], {multiple: true}), {accepted: [a, b], rejected: []});
 });
 
 test('fileLabel inserts the literal file name without interpreting replacement tokens', () => {

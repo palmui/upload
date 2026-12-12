@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {assertDeepIdentity} from './support/identity.mjs';
 import { createFileUploadQueue } from '../dist/index.js';
 
 const file = name => new File(['x'], name, { type: 'text/plain', lastModified: 1 });
@@ -21,7 +22,7 @@ test('waiting cancellation never starts its transport and retry waits for capaci
   try {
     q.uploadAll();
     const [a, b, c] = q.getSnapshot().items;
-    assert.deepEqual(t.calls.map(call => call.file), [files[0]]);
+    assertDeepIdentity(t.calls.map(call => call.file), [files[0]]);
     q.cancel(b.id);
     assert.deepEqual(statuses(q), ['uploading', 'cancelled', 'queued']);
     assert.equal(q.getSnapshot().waitingCount, 1);
@@ -31,7 +32,7 @@ test('waiting cancellation never starts its transport and retry waits for capaci
     q.cancel(c.id);
     t.calls[0].resolve('first');
     await turn();
-    assert.deepEqual(t.calls.map(call => call.file), files.slice(0, 2));
+    assertDeepIdentity(t.calls.map(call => call.file), files.slice(0, 2));
     assert.deepEqual(statuses(q), ['uploaded', 'uploading', 'cancelled']);
     t.calls[1].resolve('second');
     await turn();
@@ -105,10 +106,10 @@ test('rejection observer may replace the authoritative model without stale accep
   });
   try {
     const result = q.add([accepted, rejected]);
-    assert.deepEqual(result.accepted, [accepted]);
-    assert.deepEqual(result.rejected.map(entry => entry.file), [rejected]);
+    assertDeepIdentity(result.accepted, [accepted]);
+    assertDeepIdentity(result.rejected.map(entry => entry.file), [rejected]);
     assert.equal(rejects.length, 1);
-    assert.deepEqual(q.getSnapshot().items.map(item => item.file), [replacement]);
+    assertDeepIdentity(q.getSnapshot().items.map(item => item.file), [replacement]);
     assert.deepEqual(changes, []);
     assert.equal(t.calls.length, 0);
   } finally { q.destroy(); }
@@ -133,7 +134,7 @@ test('progress is clamped, identical reports do not publish, completed progress 
     await turn();
     const completed = q.getSnapshot();
     assert.equal(completed.items[0].progress, 100);
-    assert.deepEqual(success, [[f, 'result']]);
+    assertDeepIdentity(success, [[f, 'result']]);
     report(50);
     q.retry(completed.items[0].id); q.cancel(completed.items[0].id); q.uploadAll();
     assert.equal(q.getSnapshot(), completed);
@@ -161,10 +162,10 @@ test('synchronous transport failure releases capacity and emits the same error b
   try {
     q.uploadAll();
     await turn();
-    assert.deepEqual(calls, files);
+    assertDeepIdentity(calls, files);
     assert.deepEqual(statuses(q), ['error', 'uploaded']);
-    assert.deepEqual(errors, [[files[0], failure]]);
-    assert.deepEqual(success, [[files[1], 'ok']]);
+    assertDeepIdentity(errors, [[files[0], failure]]);
+    assertDeepIdentity(success, [[files[1], 'ok']]);
     assert.deepEqual(timeline,[
       ['start','a'],['error','a','error','queued',0],
       ['start','b'],['success','b','error','uploaded',0],
