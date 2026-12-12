@@ -27,7 +27,7 @@ test('native upload field retains row identity, reports errors, cancels and retr
  expect(await original.evaluate(node=>node.isConnected)).toBe(false);
  }finally{await original.dispose();}
 });
-test('dropzone handles actual file drag, disabled state and abort-on-destroy',async({page})=>{
+test('dropzone handles synthetic file drag, disabled state and abort-on-destroy',async({page})=>{
  const drop=page.getByRole('group',{name:'Drop files'}),zone=drop.locator('.palm-ui-file-upload__dropzone');
  const transfer=await page.evaluateHandle(()=>{const data=new DataTransfer();data.items.add(new File(['drop'],'drop.txt',{type:'text/plain'}));return data;});
  await zone.dispatchEvent('dragenter',{dataTransfer:transfer});await expect(zone).toHaveAttribute('data-dragging','');
